@@ -119,10 +119,8 @@ async function processMessage(from: string, input: Input) {
   const all = (matches ?? []) as unknown as (Worker & { active: boolean; businesses: { name: string } | null })[]
   const live = all.filter((w) => w.active)
 
-  if (!all.length) {
-    await sendText(from, `Hi! Your number isn't registered yet. Ask your boss to add you to the system.`)
-    return
-  }
+  // Not a worker: stay quiet. The bot can share a business's own number, so this may be one of their customers.
+  if (!all.length) return
   if (!live.length) {
     await sendText(from, `Your account is inactive. Contact your boss.`)
     return
