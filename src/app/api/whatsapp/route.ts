@@ -4,7 +4,7 @@ import { businessDb, type BusinessDb } from '@/lib/db'
 import { compactCode, fmtClock, fmtDuration, money, sydneyTimeOn, todaySydney } from '@/lib/format'
 import { CALL_BOSS, closeEntry, finishTimeFor, startTimeFor, usualFinish } from '@/lib/hours'
 import { isReadableInvoiceType, processInvoiceFile } from '@/lib/invoices'
-import { downloadMedia, sendButtons, sendList, sendText } from '@/lib/whatsapp'
+import { downloadMedia, sendButtons, sendingFrom, sendList, sendText, sharedPhoneId } from '@/lib/whatsapp'
 import { NextRequest, after } from 'next/server'
 
 // Reading a receipt photo with AI can take a while
@@ -57,7 +57,9 @@ export async function POST(req: NextRequest) {
   } catch {
     return new Response('Bad request', { status: 400 })
   }
-  const msg = body?.entry?.[0]?.changes?.[0]?.value?.messages?.[0]
+  const value = body?.entry?.[0]?.changes?.[0]?.value
+  const msg = value?.messages?.[0]
+  const toPhoneId: string = value?.metadata?.phone_number_id ?? sharedPhoneId() // which of our numbers they wrote to
   if (!msg) return new Response('ok', { status: 200 })
 
   let input: Input
@@ -85,7 +87,7 @@ export async function POST(req: NextRequest) {
   if (dupe) return new Response('ok', { status: 200 })
 
   // Reply after responding so Meta gets its 200 quickly, without the server stopping mid-reply.
-  after(() => processMessage(from, input).catch(console.error))
+  after(() => sendingFrom(toPhoneId, () => processMessage(from, input, toPhoneId)).catch(console.error))
 
   return new Response('ok', { status: 200 })
 }
@@ -106,16 +108,22 @@ const hoursSince = (iso: string) => ((Date.now() - new Date(iso).getTime()) / 36
 const firstName = (w: Worker) => w.name.split(' ')[0]
 const CHANGE_HOURS = ['change hours', 'change hour', 'change', 'fix hours', 'fix hour', 'fix', 'hours', 'edit hours']
 
-async function processMessage(from: string, input: Input) {
+async function processMessage(from: string, input: Input, toPhoneId: string) {
   const phone = from.startsWith('+') ? from : `+${from}`
   const raw = createServiceClient()
 
+  // A business's own number only serves that business's workers; the shared number serves everyone
+  const { data: owner } = await raw.from('businesses').select('id').eq('whatsapp_phone_id', toPhoneId).maybeSingle()
+  if (!owner && toPhoneId !== sharedPhoneId()) return
+
   // The same number can belong to workers in more than one business (e.g. a subbie working for two clients)
-  const { data: matches } = await raw
+  let query = raw
     .from('workers')
     .select('id, name, active, break_minutes, business_id, businesses(name)')
     .eq('phone', phone)
     .is('removed_at', null)
+  if (owner) query = query.eq('business_id', owner.id)
+  const { data: matches } = await query
   const all = (matches ?? []) as unknown as (Worker & { active: boolean; businesses: { name: string } | null })[]
   const live = all.filter((w) => w.active)
 

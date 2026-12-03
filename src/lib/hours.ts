@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createServiceClient } from './supabase'
-import { sendButtons, sendText, waNumber } from './whatsapp'
+import { sendButtons, sendingFrom, sendText, waNumber } from './whatsapp'
 import { fmtClock, fmtDuration, sydneyDateOf, sydneyTimeOn, timeToMinutes } from './format'
 
 type Supabase = ReturnType<typeof createServiceClient>
@@ -79,7 +79,7 @@ export const CALL_BOSS = `To change your hours, please call your boss. They can 
 
 type OpenRow = {
   id: string; start_time: string; worker_id: string
-  workers: { phone: string; active: boolean } | null
+  workers: { phone: string; active: boolean; businesses: { whatsapp_phone_id: string | null } | null } | null
   jobs: { code: string; address: string | null; day_end: string | null } | null
 }
 const site = (e: OpenRow) => e.jobs?.address ?? e.jobs?.code ?? 'the job'
@@ -89,7 +89,7 @@ export async function sendDueReminders(supabase: Supabase) {
   const cutoff = new Date(Date.now() - REMIND_AFTER_HOURS * 3600000).toISOString()
   const { data } = await supabase
     .from('time_entries')
-    .select('id, start_time, worker_id, workers(phone, active), jobs(code, address, day_end)')
+    .select('id, start_time, worker_id, workers(phone, active, businesses(whatsapp_phone_id)), jobs(code, address, day_end)')
     .is('end_time', null)
     .is('reminded_at', null)
     .lte('start_time', cutoff)
@@ -98,14 +98,15 @@ export async function sendDueReminders(supabase: Supabase) {
     await supabase.from('time_entries').update({ reminded_at: new Date().toISOString() }).eq('id', e.id)
     if (!e.workers?.active) continue
     const since = (Date.now() - new Date(e.start_time).getTime()) / 3600000
-    const ok = await sendButtons(
-      waNumber(e.workers.phone),
+    const to = waNumber(e.workers.phone)
+    const ok = await sendingFrom(e.workers.businesses?.whatsapp_phone_id, () => sendButtons(
+      to,
       `You haven't signed out yet. You've been signed in at ${site(e)} since ${fmtClock(e.start_time)} (${fmtDuration(since)}). Are you still on the job?`,
       [
         { id: 'signout', title: 'Sign out now' },
         { id: 'still_working', title: 'Still working' },
       ],
-    )
+    ))
     if (ok) sent++
   }
   return sent
@@ -116,17 +117,18 @@ export async function autoCloseStale(supabase: Supabase) {
   const cutoff = new Date(Date.now() - MAX_SHIFT_HOURS * 3600000).toISOString()
   const { data } = await supabase
     .from('time_entries')
-    .select('id, start_time, worker_id, workers(phone, active), jobs(code, address, day_end)')
+    .select('id, start_time, worker_id, workers(phone, active, businesses(whatsapp_phone_id)), jobs(code, address, day_end)')
     .is('end_time', null)
     .lt('start_time', cutoff)
   for (const e of (data ?? []) as unknown as OpenRow[]) {
     const closed = await closeEntry(supabase, e, new Date(), e.jobs?.day_end)
     if (!e.workers?.active) continue
-    await sendText(
-      waNumber(e.workers.phone),
+    const to = waNumber(e.workers.phone)
+    await sendingFrom(e.workers.businesses?.whatsapp_phone_id, () => sendText(
+      to,
       `You didn't sign out at ${site(e)}, so I've put your finish time as ${fmtClock(closed.end)}. ` +
         `If you finished at a different time, call your boss to fix it.`,
-    )
+    ))
   }
   return data?.length ?? 0
 }

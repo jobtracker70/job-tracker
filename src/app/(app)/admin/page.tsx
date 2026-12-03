@@ -3,20 +3,21 @@ import { createServiceClient } from '@/lib/supabase'
 import { fmtDate, fmtDateTime } from '@/lib/format'
 import { Pill, cardClass, inputClass, secondaryButtonClass } from '@/components/ui'
 import { ConfirmButton } from '@/components/confirm-button'
-import { renameBusiness, setLoginActive, viewBusiness } from './actions'
+import { renameBusiness, setLoginActive, setWhatsAppNumber, viewBusiness } from './actions'
 import { AddPersonForm, NewClientForm, ResetPasswordButton } from './forms'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 type User = { id: string; email: string; name: string | null; role: string; is_admin: boolean; active: boolean; last_login_at: string | null }
-type Business = { id: string; name: string; created_at: string; app_users: User[] }
+type Business = { id: string; name: string; created_at: string; whatsapp_phone_id: string | null; whatsapp_number: string | null; app_users: User[] }
 
-export default async function AdminPage() {
+export default async function AdminPage({ searchParams }: { searchParams: Promise<{ wa_error?: string }> }) {
+  const { wa_error } = await searchParams
   const session = await requireAdmin()
   const sb = createServiceClient()
   const [{ data }, { data: jobs }, { data: workers }] = await Promise.all([
-    sb.from('businesses').select('id, name, created_at, app_users(id, email, name, role, is_admin, active, last_login_at)').order('created_at'),
+    sb.from('businesses').select('id, name, created_at, whatsapp_phone_id, whatsapp_number, app_users(id, email, name, role, is_admin, active, last_login_at)').order('created_at'),
     sb.from('jobs').select('business_id'),
     sb.from('workers').select('business_id').eq('active', true),
   ])
@@ -59,6 +60,19 @@ export default async function AdminPage() {
                   <button className={secondaryButtonClass}>Rename</button>
                 </form>
               </div>
+
+              <form action={setWhatsAppNumber.bind(null, b.id)} key={b.whatsapp_phone_id ?? ''} className="space-y-1.5">
+                <p className="text-sm">
+                  <span className="font-medium">WhatsApp bot number: </span>
+                  {b.whatsapp_number ? <strong>{b.whatsapp_number}</strong> : <span className="text-muted">the shared BrushBooks number</span>}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <input name="phone_id" defaultValue={b.whatsapp_phone_id ?? ''} placeholder="Phone number ID from Meta" inputMode="numeric" className={`${inputClass} !py-2 !w-56`} />
+                  <button className={secondaryButtonClass}>Save</button>
+                </div>
+                {wa_error === b.id && <p className="text-sm text-bad">Meta didn&apos;t recognise that Phone number ID, or it&apos;s already used by another business.</p>}
+                <p className="text-xs text-faint">Leave blank to use the shared number. Find the ID in WhatsApp Manager → Phone numbers.</p>
+              </form>
 
               <ul className="divide-y divide-line border border-line rounded-xl">
                 {b.app_users.map((u) => (

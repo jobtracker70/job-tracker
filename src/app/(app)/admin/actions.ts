@@ -6,6 +6,7 @@ import { requireAdmin, setSessionCookie } from '@/lib/auth'
 import { createServiceClient } from '@/lib/supabase'
 import { addLogin, cleanEmail, copySampleData, resetPassword } from '@/lib/admin'
 import { text } from '@/lib/format'
+import { phoneNumberInfo } from '@/lib/whatsapp'
 
 export type AdminResult = { ok: boolean; message: string; email?: string; password?: string } | null
 
@@ -71,6 +72,20 @@ export async function renameBusiness(businessId: string, formData: FormData) {
   await requireAdmin()
   const name = text(formData.get('name'))
   if (name) await createServiceClient().from('businesses').update({ name }).eq('id', businessId)
+  revalidatePath('/admin')
+}
+
+// The business's own WhatsApp number for the bot (Meta's Phone number ID), or blank for the shared number
+export async function setWhatsAppNumber(businessId: string, formData: FormData) {
+  await requireAdmin()
+  const phoneId = text(formData.get('phone_id'))?.replace(/\D/g, '') || null
+  const info = phoneId ? await phoneNumberInfo(phoneId) : null
+  if (phoneId && !info) redirect(`/admin?wa_error=${businessId}`)
+  const { error } = await createServiceClient()
+    .from('businesses')
+    .update({ whatsapp_phone_id: phoneId, whatsapp_number: info?.number ?? null })
+    .eq('id', businessId)
+  if (error) redirect(`/admin?wa_error=${businessId}`)
   revalidatePath('/admin')
 }
 
